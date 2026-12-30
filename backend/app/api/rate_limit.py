@@ -19,12 +19,22 @@ def _enforce(key: str, limit: int) -> None:
             headers={"Retry-After": str(int(retry_after) + 1)},
         )
 
+def _login_limit(data: LoginRequest) -> int:
+    # data.email is already stripped and lower-cased by the schema.
+    is_demo = (
+        data.tenant_slug == settings.demo_tenant_slug
+        and data.email == settings.demo_email.strip().lower()
+    )
+    if is_demo:
+        return settings.rate_limit_login_demo
+    return settings.rate_limit_login_per_account
+
 
 def enforce_login(data: LoginRequest) -> None:
     """Called from the route with the parsed body (not a dependency: a body-model
     parameter there would make FastAPI expect a nested body)."""
     account = f"login:{data.tenant_slug.lower()}:{data.email}"
-    _enforce(account, settings.rate_limit_login_per_account)
+    _enforce(account, _login_limit(data))
     _enforce("login:*", settings.rate_limit_login_global)
 
 

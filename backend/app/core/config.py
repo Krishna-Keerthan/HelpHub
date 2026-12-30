@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     # (provisional, from scripts/calibrate_threshold.py; see AR-10 in docs/review/accepted-risks.md).
     min_retrieval_score: float = 0.59
 
+    demo_tenant_slug: str = ""
+    demo_email: str = ""
+    rate_limit_login_demo: int = 20
+
     @field_validator("jwt_signing_key")
     @classmethod
     def _check_jwt_secret(cls, value: SecretStr) -> SecretStr:
