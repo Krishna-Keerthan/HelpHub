@@ -1,14 +1,13 @@
 "use client";
 
 import { useId, useState } from "react";
-import { useDocumentExists } from "@/lib/query/hooks";
+import { useCitedPassage } from "@/lib/query/hooks";
 import type { ChatSource } from "@/lib/api/sse";
 import { cardClass, captionClass, chipClass } from "@/components/ui/styles";
 
 /**
- * Chip titles come from the stream (`document_title`). Opening a chip asks the server whether the document
- * still exists (GET /documents/{id}); only a 404 says it is gone. A document missing from some page of the
- * list, or a failed lookup, claims nothing.
+ * Chip titles come from the stream (`document_title`). Opening a chip fetches the cited passage; only a
+ * 404 says it is gone. A failed lookup claims nothing.
  */
 export function SourceChips({ sources }: { sources: ChatSource[] }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -37,17 +36,24 @@ export function SourceChips({ sources }: { sources: ChatSource[] }) {
   );
 }
 
-/** Mounted only while its chip is open, so the existence check is requested on opening and not before. */
+/** Mounted only while its chip is open, so the passage is requested on opening and not before. */
 function SourcePanel({ id, source }: { id: string; source: ChatSource }) {
-  const lookup = useDocumentExists(source.document_id, { enabled: true });
-  const gone = lookup.status === "success" && !lookup.data.exists;
+  const passage = useCitedPassage(source.document_id, source.chunk_id);
   return (
     <div id={id} role="region" aria-label={`Source ${source.index}`} className={`mt-2 text-sm ${cardClass}`}>
       <p className="font-medium">{source.document_title}</p>
-      {gone && <p className={`mt-1 ${captionClass}`}>This document is no longer in your library.</p>}
-      <p className={`mt-2 ${captionClass}`}>
-        The answer does not include the cited passage, so only the document is shown.
-      </p>
+      {passage.isPending && <p className={`mt-2 ${captionClass}`}>Loading passage…</p>}
+      {passage.isError && (
+        <p className={`mt-2 ${captionClass}`}>Could not load the passage. Close the source and open it again.</p>
+      )}
+      {passage.isSuccess &&
+        (passage.data.content === null ? (
+          <p className={`mt-2 ${captionClass}`}>
+            This passage is no longer available. Its document may have been deleted.
+          </p>
+        ) : (
+          <p className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words">{passage.data.content}</p>
+        ))}
     </div>
   );
 }

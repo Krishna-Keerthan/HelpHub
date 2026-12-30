@@ -46,7 +46,7 @@ Each SSE message has `event: <name>` and `data: <one JSON object>`. Field names 
 
 ## What the frontend might need that the code does not provide
 - **Escalation / hand-off:** there is no escalation event, status or field anywhere in the code. A refusal is only `done.status == "no_answer"`.
-- **Chunk text, snippets or character offsets for citations:** the stream gives title, ids, chunk index and score only. Text would need `POST /search` (which does return `content`, `char_start`, `char_end`) or a new route.
+- **Chunk text for citations:** not sent in the stream. Fetch it with `GET /documents/{document_id}/chunks/{chunk_id}`; a 404 means the passage is no longer available.
 - **Conversation title in the stream:** `title` exists on `GET /conversations` (nullable) but is not sent in any event; how it is set was not checked here.
 - **Stable event ids / resume:** no SSE `id` or `retry` is sent; a dropped connection cannot be resumed, and a retry creates a new user message.
 - **Machine-readable per-error retry hints** (only the 429 `Retry-After` header exists, before the stream).

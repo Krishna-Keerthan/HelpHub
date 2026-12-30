@@ -56,19 +56,21 @@ export function useDocuments({ page, size }: { page: number; size: number }) {
 }
 
 /**
- * GET /documents/{id}, used when a citation chip is opened. A 404 is a clear answer (`exists: false`);
- * any other failure is an error, so nothing is claimed about the document.
+ * The text behind a citation chip, fetched when the chip is opened. A 404 is a clear answer
+ * (`content: null`, the passage is gone); any other failure is an error. Nothing is kept after the
+ * chip closes, so a deleted document's text is not shown again from the cache.
  */
-export function useDocumentExists(id: string, { enabled }: { enabled: boolean }) {
+export function useCitedPassage(documentId: string, chunkId: string) {
   return useQuery({
-    queryKey: queryKeys.document(id),
-    enabled,
-    staleTime: DOCUMENTS_STALE_MS,
-    queryFn: async (): Promise<{ exists: boolean }> => {
-      const { data, response } = await api.GET("/documents/{document_id}", { params: { path: { document_id: id } } });
-      if (response.status === 404) return { exists: false };
+    queryKey: [...queryKeys.document(documentId), "chunk", chunkId],
+    gcTime: 0,
+    queryFn: async (): Promise<{ content: string | null }> => {
+      const { data, response } = await api.GET("/documents/{document_id}/chunks/{chunk_id}", {
+        params: { path: { document_id: documentId, chunk_id: chunkId } },
+      });
+      if (response.status === 404) return { content: null };
       if (!data) throw new ApiError(response.status, retryAfterSeconds(response));
-      return { exists: true };
+      return { content: data.content };
     },
   });
 }
