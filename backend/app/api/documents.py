@@ -19,7 +19,7 @@ from app.api.uploads import (
     read_bounded,
 )
 from app.core.config import settings
-from app.schemas.document import DocumentCreate, DocumentRead
+from app.schemas.document import ChunkRead, DocumentCreate, DocumentRead
 from app.services import documents as documents_service
 from app.services import extraction
 from app.services.embeddings import EmbeddingProvider
@@ -239,6 +239,21 @@ async def get_document(
     except documents_service.DocumentNotFound:
         raise _not_found() from None
     return DocumentRead.model_validate(document)
+
+
+@router.get("/{document_id}/chunks/{chunk_id}", response_model=ChunkRead)
+async def get_chunk(
+    document_id: uuid.UUID, chunk_id: uuid.UUID, principal: CurrentPrincipal
+) -> ChunkRead:
+    try:
+        content = await documents_service.get_chunk_content(
+            principal.tenant_id, document_id, chunk_id
+        )
+    except documents_service.DocumentNotFound:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail="Passage not found"
+        ) from None
+    return ChunkRead(content=content)
 
 
 @router.delete(

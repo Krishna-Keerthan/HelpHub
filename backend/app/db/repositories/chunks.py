@@ -266,3 +266,20 @@ async def count_for_document(
         .where(Chunk.tenant_id == tenant_id, Chunk.document_id == document_id)
     )
     return result.scalar_one()
+
+
+async def get_content(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    document_id: uuid.UUID,
+    chunk_id: uuid.UUID,
+) -> str | None:
+    """Text of one chunk of one document, or None if not visible."""
+    result = await session.execute(
+        select(Chunk.content).where(
+            Chunk.tenant_id == tenant_id,
+            Chunk.document_id == document_id,
+            Chunk.id == chunk_id,
+        )
+    )
+    return result.scalar_one_or_none()

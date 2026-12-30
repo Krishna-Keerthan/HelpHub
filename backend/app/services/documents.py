@@ -299,6 +299,18 @@ async def get_document(tenant_id: uuid.UUID, document_id: uuid.UUID) -> Document
     return document
 
 
+async def get_chunk_content(
+    tenant_id: uuid.UUID, document_id: uuid.UUID, chunk_id: uuid.UUID
+) -> str:
+    async with tenant_transaction(tenant_id) as session:
+        content = await chunks_repo.get_content(
+            session, tenant_id, document_id, chunk_id
+        )
+    if content is None:
+        raise DocumentNotFound("chunk not found")
+    return content
+
+
 async def delete_document(tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
     async with tenant_transaction(tenant_id) as session:
         deleted = await documents_repo.delete_document(session, tenant_id, document_id)
