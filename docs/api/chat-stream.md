@@ -34,7 +34,8 @@ Each SSE message has `event: <name>` and `data: <one JSON object>`. Field names 
 
 ### Sequences
 - **Answer:** `sources` (1+ items) -> `token`* -> `done` (`status: "complete"`). `cited` is the sorted unique list of `index` values the answer text cites as `[n]` or `[n, m]`; numbers that do not match a source are dropped. It can be `[]` even when sources were sent.
-- **Refusal (nothing relevant):** when no retrieved chunk reaches `min_retrieval_score` (0.59, a provisional value, see AR-10) the LLM is not called: `sources` (`[]`) -> one `token` carrying the fixed text "I couldn't find anything in your knowledge base that answers this question." -> `done` (`status: "no_answer"`, `cited: []`). Use `status`, not the text, to detect it.
+- **Refusal (nothing relevant):** when no retrieved chunk reaches `min_retrieval_score` (0.59, a provisional value, see AR-10) a first message gets no LLM call: `sources` (`[]`) -> one `token` carrying the fixed text "I couldn't find anything in your knowledge base that answers this question." -> `done` (`status: "no_answer"`, `cited: []`). Use `status`, not the text, to detect it.
+- **Follow-up that retrieves nothing:** one extra LLM call either rewrites it as a standalone question, which is searched again with the same cut-off, or asks the user what they mean. A clarifying question arrives as `sources` (`[]`) -> `token` -> `done` (`status: "complete"`, `cited: []`) and is not asked twice in a row. If neither applies, or the call fails, the refusal above is sent.
 - **Failure:** `error`. It may come after some `token` events (an LLM failure mid-answer) or straight after `sources`, or alone (embedding failure: no `sources` event). The partial text is stored as a message with status `failed`.
 - **Client disconnect:** nothing is sent; the server stores the partial answer with status `interrupted`.
 

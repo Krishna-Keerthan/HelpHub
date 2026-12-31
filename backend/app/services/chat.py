@@ -26,6 +26,7 @@ from app.db.repositories import documents as documents_repo
 from app.db.repositories.chat_messages import NewMessage
 from app.db.tenant_context import tenant_transaction
 from app.services.embeddings import EmbeddingProvider, EmbeddingUnavailableError
+from app.services.followup import resolve_followup
 from app.services.llm import LLMError, LLMProvider, Message
 from app.services.prompts import PromptSource, build_messages, parse_citations
 from app.services.search import search_in_session
@@ -84,6 +85,8 @@ class ChatContext:
     conversation_id: uuid.UUID
     question: str
     history: list[Message]
+    # The previous reply was a clarifying question: do not ask a second in a row.
+    asked_to_clarify: bool = False
 
 
 async def prepare_chat(
@@ -129,6 +132,10 @@ async def prepare_chat(
             conversation_id=conversation.id,
             question=question,
             history=[{"role": m.role, "content": m.content} for m in history_rows],
+            # A completed answer always has sources; a clarifying question has none.
+            asked_to_clarify=bool(history_rows)
+            and history_rows[-1].role == "assistant"
+            and not history_rows[-1].sources,
         )
 
 
@@ -174,22 +181,19 @@ async def stream_answer(
         )
 
 
-async def _run(
-    ctx: ChatContext,
-    embedder: EmbeddingProvider,
-    llm: LLMProvider,
-    outcome: _Outcome,
-) -> AsyncIterator[ChatEvent]:
-    tenant_id = ctx.principal.tenant_id
-    embedding = await embedder.embed_query(ctx.question)  # no transaction open
+async def _retrieve(
+    tenant_id: uuid.UUID, query: str, embedder: EmbeddingProvider
+) -> list[PromptSource]:
+    """The passages that reach the relevance cut-off, best first."""
+    embedding = await embedder.embed_query(query)  # no transaction open
     async with tenant_transaction(tenant_id) as session:
         result = await search_in_session(
-            session, tenant_id, ctx.question, embedding, settings.chat_top_k
+            session, tenant_id, query, embedding, settings.chat_top_k
         )
         titles = await documents_repo.titles_for(
             session, tenant_id, list({hit.document_id for hit in result.hits})
         )
-    qualified = [
+    return [
         PromptSource(
             chunk_id=hit.chunk_id,
             document_id=hit.document_id,
@@ -203,6 +207,28 @@ async def _run(
         and score >= settings.min_retrieval_score
         and hit.document_id in titles
     ]
+
+
+async def _run(
+    ctx: ChatContext,
+    embedder: EmbeddingProvider,
+    llm: LLMProvider,
+    outcome: _Outcome,
+) -> AsyncIterator[ChatEvent]:
+    tenant_id = ctx.principal.tenant_id
+    qualified = await _retrieve(tenant_id, ctx.question, embedder)
+    if not qualified and ctx.history:
+        resolution = await resolve_followup(llm, ctx.history, ctx.question)
+        if resolution is not None and resolution.kind == "search":
+            qualified = await _retrieve(tenant_id, resolution.text, embedder)
+        elif resolution is not None and not ctx.asked_to_clarify:
+            # Sent as a normal reply with no sources, so clients show the text.
+            outcome.model = settings.groq_model
+            outcome.parts.append(resolution.text)
+            yield SourcesEvent([])
+            yield TokenEvent(resolution.text)
+            outcome.status = "complete"
+            return
     if not qualified:
         outcome.status = "no_answer"
         outcome.parts.append(REFUSAL_TEXT)
