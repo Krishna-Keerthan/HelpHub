@@ -1,25 +1,33 @@
 # HelpHub
 
-A small multi-tenant question-answering app, built as a personal project. Each company uploads its documents to its own workspace and asks questions that are answered from those documents, with citations.
+Ask questions about your company’s own documents and get answers you can check. Each company has its own workspace, every answer cites the passages it came from, and unrelated questions are refused.
 
 [![CI](https://github.com/Krishna-Keerthan/HelpHub/actions/workflows/ci.yml/badge.svg)](https://github.com/Krishna-Keerthan/HelpHub/actions/workflows/ci.yml)
 [![Frontend](https://github.com/Krishna-Keerthan/HelpHub/actions/workflows/frontend.yml/badge.svg)](https://github.com/Krishna-Keerthan/HelpHub/actions/workflows/frontend.yml)
 
-## Live demo
+**[Open the live demo](https://frontend-two-blush-lan0ovha4l.vercel.app)** and press **Try the demo**. No account is needed.
 
-**<https://frontend-two-blush-lan0ovha4l.vercel.app>**
+## Measured results
 
-Open the login page and press **Try the demo**. It signs you in to a shared, read-only demo workspace; no account is needed. This is a closed beta: sign-up is closed, and the operator creates new workspaces (see the runbook, `docs/deploy/runbook.md`, "Creating tenants").
+| What | Result |
+|---|---|
+| Tenant isolation under concurrent load | 2,944 forbidden writes attempted over five runs, all blocked, no leaked rows ([method and limits](backend/tests/README.md#isolation-stress-run-2026-11-01)) |
+| Right document in the top 5 (32 questions) | Hybrid 32, keyword 32, vector 31 ([details](docs/demo/mode-summary.md)) |
+| Refusal at the 0.59 cut-off | All 16 off-topic questions refused; 13 of 15 near-miss questions still reached the model ([details](docs/review/accepted-risks.md)) |
 
-The backend runs on a free tier and sleeps when idle, so the first request after a pause can be slow. The UI shows a "waking up" message instead of failing. Render documents the wake-up as about a minute ([`docs/frontend/decisions.md`](docs/frontend/decisions.md)); it has not been measured on this deployment.
+These come from small, local test sets. The questions were written by the project author.
 
-Questions worth trying in Chat (the same five appear as buttons on the Compare page; they show where keyword, vector and hybrid search differ):
+## Try it
 
-1. `E-5001`
-2. How do I create a personal credential for my automated scripts?
-3. How much extra pooled capacity does SKU AB-1234-XL provide?
-4. I switched my mobile device and now I am completely locked out of my workspace
-5. What should I do if uploads fail with error E-5001?
+The demo is a shared, read-only workspace, so do not enter personal information. The backend runs on a free tier and sleeps when idle, so the first request can be slow.
+
+In **Chat**:
+
+1. Ask `I am getting a 401 error`, then open a citation to read the passage behind the answer.
+2. In the same chat, ask `Is there any alternative`. The follow-up is read in context.
+3. Ask something the documents don’t cover, such as `What’s the weather?`, to see the refusal.
+
+In **Compare**, the suggested questions show where keyword, vector and hybrid search differ.
 
 ## Screenshots
 
@@ -32,12 +40,13 @@ Questions worth trying in Chat (the same five appear as buttons on the Compare p
 ## What it does
 
 - Accepts `.txt`, `.md` and `.pdf` uploads, splits them into chunks and embeds each chunk.
-- Answers a question from the signed-in workspace's documents only. The answer streams in and carries `[n]` citations that point to the source documents.
-- Refuses when nothing retrieved is relevant enough, instead of answering from general knowledge.
-- Searches by vector, by keyword, or both (hybrid). A Compare page shows the three result lists side by side.
-- Has three roles per workspace: admin, agent and viewer. Admins and agents can upload; only admins can delete.
-- Restores the open conversation after a page refresh.
-- Light and dark themes.
+- Streams answers built from the signed-in workspace’s documents, with `[n]` citations.
+- Shows the cited passage when a citation is opened. If the document has been deleted, it says the passage is no longer available.
+- Handles follow-up questions. If one finds nothing, it is rewritten as a standalone question and searched again, or the app asks what you mean.
+- Refuses when nothing relevant enough is found.
+- Searches by vector, keyword or both, with a page that compares them.
+- Has admin, agent and viewer roles. Admins and agents upload; only admins delete documents and manage users.
+- Restores the open conversation after a page refresh. Light and dark themes.
 
 ## How it works
 
@@ -47,27 +56,27 @@ flowchart LR
     N -->|Bearer access token| F[FastAPI<br/>on Render]
     F -->|app role, RLS per tenant| P[(PostgreSQL<br/>pgvector + tsvector)]
     F -->|embed chunks and questions| E[Cloudflare Workers AI<br/>embeddings]
-    F -->|stream answer| L[Groq<br/>LLM]
+    F -->|rewrite follow-ups, stream answers| L[Groq<br/>LLM]
 ```
 
-The browser never talks to FastAPI directly. The Next.js server keeps the tokens in cookies and forwards requests with the access token as a Bearer header.
+The browser never talks to FastAPI directly. The Next.js server keeps the tokens in cookies and forwards requests.
 
 A chat question (`POST /chat/stream`, see [`docs/api/chat-stream.md`](docs/api/chat-stream.md)) goes through these steps:
 
-1. The question is saved and the recent history is loaded.
-2. The question is embedded.
-3. Vector and keyword matches for the workspace are ranked and merged with reciprocal rank fusion, in one SQL statement.
-4. Passages below a similarity cut-off (`min_retrieval_score`, 0.59) are dropped. If none are left, the user gets a fixed "no answer" reply.
-5. Otherwise the sources are sent first, then the model's answer streams in token by token.
-6. A final event lists which `[n]` citations the answer actually used.
+1. The question is saved, recent history is loaded and the question is embedded.
+2. Vector and keyword matches are merged with reciprocal rank fusion, in one SQL statement.
+3. Passages below a similarity cut-off (`min_retrieval_score`, 0.59) are dropped.
+4. If passages remain, the sources are sent, then the answer streams in.
+5. If none remain on a follow-up, one extra model call rewrites the question or asks a clarifying one. A rewrite must pass the same cut-off.
+6. Otherwise the user gets a fixed “no answer” reply. A first question that finds nothing never reaches the model.
 
 ### Design notes
 
 - **Tenant isolation.** The tenant comes from the signed login token, never from a request field. Postgres row-level security is a second layer, and the app connects as a limited database role.
-- **Login.** Access tokens last 15 minutes. Refresh tokens last 7 days, are single-use, and reusing a spent one revokes the whole session family. Passwords use Argon2, and login is rate-limited.
-- **No open transaction during slow calls.** Embedding and the LLM stream run with no database transaction held.
-- **Write controls fail closed.** Upload and Delete appear only after the user's role is known. The backend checks roles anyway.
-- **Errors as codes.** Failures during a chat stream arrive as a short code that the UI turns into its own wording; provider text is never shown.
+- **Login.** Access tokens last 15 minutes. Refresh tokens last 7 days and are single-use; reusing a spent one revokes the whole session family. Passwords use Argon2 and login is rate-limited.
+- **No open transaction during slow calls.** Embedding and model calls run with no database transaction held.
+- **Clarifying questions are restricted.** No citation backs them, so links, citation marks, extra sentences and new numbers are rejected in favour of a fixed sentence.
+- **Errors as codes.** A failed chat stream returns a short code. Provider error text is never shown.
 
 ## Tech stack
 
@@ -81,15 +90,15 @@ A chat question (`POST /chat/stream`, see [`docs/api/chat-stream.md`](docs/api/c
 | Auth | Argon2 (pwdlib), PyJWT |
 | PDF text | pypdf in a resource-limited child process |
 | Tests | pytest, Vitest |
-| Hosting | Vercel (frontend), Render (backend), Supabase (database), all on free tiers |
+| Hosting | Vercel, Render and Supabase, all on free tiers |
 | Tooling | uv, ruff, import-linter, pip-audit, gitleaks |
 
 ## Run it locally
 
-Prerequisites: Docker with Compose, [uv](https://docs.astral.sh/uv/) with Python 3.12 or newer, Node 24 (`frontend/.nvmrc`), and a [Groq](https://console.groq.com/) API key for chat answers. Embeddings run locally with fastembed unless `EMBEDDING_PROVIDER=cloudflare`, which needs a Cloudflare account ID and a Workers AI API token.
+You need Docker with Compose, [uv](https://docs.astral.sh/uv/) with Python 3.12 or newer, Node 24 (`frontend/.nvmrc`) and a [Groq](https://console.groq.com/) API key. Embeddings run locally unless `EMBEDDING_PROVIDER=cloudflare`.
 
 ```bash
-cp .env.example .env            # then fill in the values; comments in the file explain each
+cp .env.example .env            # fill in the values; comments explain each
 docker compose up -d --wait     # Postgres with pgvector on localhost:5432
 
 cd backend
@@ -104,37 +113,34 @@ npm ci
 npm run dev                     # UI on :3000
 ```
 
-The variable names are listed in `.env.example` and `frontend/.env.example`; the demo button also needs `DEMO_EMAIL`, `DEMO_PASSWORD` and `DEMO_TENANT_SLUG` ([`docs/frontend/deploy.md`](docs/frontend/deploy.md)).
-
-Tests, from `backend/`: `uv run pytest` (slow tests are skipped; `-m "slow or not slow"` runs everything). Frontend, from `frontend/`: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`. From the repo root, `scripts/gate.sh` runs the lint, layering, secret and security checks (add `--full` for the whole test suite). It refuses to run against a non-local database.
+The demo button needs `DEMO_EMAIL`, `DEMO_PASSWORD` and `DEMO_TENANT_SLUG` on the frontend ([`docs/frontend/deploy.md`](docs/frontend/deploy.md)). Set `DEMO_EMAIL` and `DEMO_TENANT_SLUG` on the backend too, so the shared account gets its higher login limit.
 
 ## Testing and CI
 
-GitHub Actions runs on every pull request and push to main: the gate with the full test suite, a dependency audit, a Docker image build, a gitleaks secret scan, and, when frontend files change, lint, typecheck, tests, build and a colour-contrast check.
+Over 600 backend tests (pytest) and 300 frontend tests (Vitest). Start Postgres first, then run `uv run pytest` from `backend/`, and `npm test` from `frontend/`. `scripts/gate.sh` runs lint, layering, secret and security checks (`--full` adds the whole test suite) and refuses a non-local database.
 
-Tests live under `backend/tests/` by domain; cross-tenant tests are in `tests/isolation/`. This is a closed beta website.
+GitHub Actions runs on every pull request and push to main: the gate, a dependency audit, a Docker image build and a secret scan. Frontend changes also run lint, typecheck, tests, build and a colour-contrast check.
 
-A concurrent isolation stress run (10 tenants, reads and writes, local database) is described in [`backend/tests/README.md`](backend/tests/README.md#isolation-stress-run-2026-11-01).
+Covered: tenant isolation, login and token refresh, rate limits, role checks, the model and embedding clients, refusal and follow-up handling, uploads, search and the API contract.
 
-Covered: tenant isolation, login and token refresh, rate limits, role checks, the Groq and Cloudflare clients, the relevance cut-off and refusal, upload and ingestion, search, migrations and the OpenAPI contract. On the frontend: the BFF passthrough, cookies and origin checks, session refresh, the stream and citation parsers, safe Markdown, role-gated controls, and chat and Compare restore.
-
-Not covered: UI layout, copy text, animation timing, most of the home page and the helper scripts. Those are checked by hand and with `scripts/smoke_live.py` against the live service.
+Not covered: visual layout, animation, most of the home page and the helper scripts. Model behaviour is tested with a scripted stand-in, so answer and rewrite quality are checked by hand.
 
 ## Deployment
 
-The frontend runs on Vercel, the backend on Render's free web service, and the database on Supabase's free tier. A manual workflow (`.github/workflows/db-ops.yml`) provides `migrate` and `backup` jobs, but no backups exist: the `backup` job cannot run while the repository is public. Steps and environment names are in [`docs/deploy/runbook.md`](docs/deploy/runbook.md); the frontend side is in [`docs/frontend/deploy.md`](docs/frontend/deploy.md).
+The frontend runs on Vercel, the backend on Render and the database on Supabase. A manual workflow (`.github/workflows/db-ops.yml`) provides `migrate` and `backup` jobs, but no backups exist: the `backup` job cannot run while the repository is public. See [`docs/deploy/runbook.md`](docs/deploy/runbook.md) and [`docs/frontend/deploy.md`](docs/frontend/deploy.md).
 
 ## Known limitations
 
-- **Cold start.** The backend sleeps when idle and the first request after that is slow. The wake-up time has not been measured.
-- **The relevance cut-off is weak.** On one small corpus (32 answerable and 31 unanswerable questions), the 0.59 cut-off refused all 16 off-topic questions and 2 of the 32 answerable ones, but passed 13 of 15 near-miss questions to the model. Expect some wrong answers on questions close to the documents, and some wrong refusals. Details: [accepted risks](docs/review/accepted-risks.md).
-- **Embedding quota.** Every chunk and question goes to Cloudflare Workers AI. If the free daily allowance runs out, search, uploads and chat fail until it resets.
-- **Upload size.** The browser caps uploads at 4 MiB because of Vercel's request limit; the backend allows 5 MiB, and extracted text is capped at 500,000 characters.
-- **Rate limits are in-process,** so they reset on restart. The shared demo account shares one chat limit across all visitors.
-- **Chat restore** shows the first 200 messages of a conversation. A stale tab can show an old role for up to five minutes; the backend still enforces roles.
-- **No human hand-off.** A refusal is the only fallback.
+- **Cold start.** The first request after an idle period is slow. The wake-up time has not been measured.
+- **The cut-off is weak on near-miss questions.** Expect some wrong answers on questions close to the documents, and some wrong refusals.
+- **The model can stretch a related fact.** Open the citation to check an answer.
+- **Follow-ups are imperfect.** The app may ask for clarification when the meaning seemed clear.
+- **Free quotas.** Search and chat fail if the embedding allowance runs out, and each rewrite uses part of the Groq limit.
+- **Upload size.** The browser caps uploads at 4 MiB; extracted text is capped at 500,000 characters.
+- **Rate limits are in-process,** so they reset on restart. All demo visitors share one chat limit.
+- **Missing features.** Users cannot be removed or have their password reset from the app, past conversations cannot be browsed, and there is no human hand-off.
 
-The longer list of accepted risks is in [`docs/review/accepted-risks.md`](docs/review/accepted-risks.md).
+New workspaces are created by the operator; there is no public sign-up. The longer list of accepted risks is in [`docs/review/accepted-risks.md`](docs/review/accepted-risks.md).
 
 ## Author
 
