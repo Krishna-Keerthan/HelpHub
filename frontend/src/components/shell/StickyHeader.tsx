@@ -10,7 +10,7 @@ import { WakingBanner } from "@/components/WakingBanner";
 export function StickyHeader({ innerClass, children }: { innerClass: string; children: ReactNode }) {
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-surface-raised/95 backdrop-blur">
-      <div className={`mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 ${innerClass}`}>{children}</div>
+      <div className={`mx-auto flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 ${innerClass}`}>{children}</div>
       <WakingBanner />
     </header>
   );

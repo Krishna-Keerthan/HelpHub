@@ -20,7 +20,7 @@ export function SiteFooter({ containerClass }: { containerClass: string }) {
             Built by Krishna Keerthan K
           </p>
           <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Link href="/home" className={LINK}>Home</Link>
+            <Link href="/home" className={LINK}>About</Link>
             <a href="https://github.com/Krishna-Keerthan/HelpHub" target="_blank" rel="noopener noreferrer" className={LINK}>GitHub</a>
             {contact && <a href={contact} className={LINK}>Contact</a>}
           </nav>

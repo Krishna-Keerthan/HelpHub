@@ -4,13 +4,13 @@ import { useState } from "react";
 import { logout } from "@/lib/api/client";
 import { buttonClass } from "@/components/ui/styles";
 
-export function LogoutButton() {
+export function LogoutButton({ className }: { className?: string }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
       disabled={busy}
-      className={buttonClass({ variant: "ghost" })}
+      className={className ?? buttonClass({ variant: "ghost" })}
       onClick={async () => {
         setBusy(true);
         try {
