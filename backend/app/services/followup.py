@@ -30,9 +30,12 @@ SYSTEM_PROMPT = (
     "what the conversation makes certain>\n"
     "CLARIFY: <one short question asking what the user means>\n"
     "NONE\n"
-    "Use CLARIFY when the message refers to something the conversation does not "
-    "make clear, such as a problem that was never described. Use NONE when the "
-    "message is unrelated to the conversation. Write in the user's language."
+    "Prefer SEARCH. A short follow-up such as 'why', 'what else' or 'is there "
+    "any alternative' is about the latest topic, so rewrite it to name that "
+    "topic. Use CLARIFY only when the conversation cannot tell you what is "
+    "meant, such as a request to fix a problem when no problem or error was "
+    "mentioned. Use NONE when the message is unrelated to the conversation. "
+    "Write in the user's language."
 )
 
 

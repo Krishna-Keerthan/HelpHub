@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.patch
 
 # ---------- Python ----------
 __pycache__/
